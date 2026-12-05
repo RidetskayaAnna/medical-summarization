@@ -2,37 +2,75 @@ import os
 import csv
 import sys
 
-# Добавляем текущую директорию в путь, чтобы работали импорты
+# Добавляем директорию src в путь для корректной работы импортов
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from models.extractive_baseline import get_extractive_summary
 from models.zero_shot import get_zero_shot_summary
 from models.few_shot import get_few_shot_summary
-from evaluation.metrics import calculate_rouge
+from evaluation.metrics import calculate_metrics
 
-# Определяем пути
+
+# Определяем пути к файлам
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INPUT_FILE = os.path.join(BASE_DIR, "data", "processed", "test.csv")
 OUTPUT_FILE = os.path.join(BASE_DIR, "data", "processed", "results_test.csv")
+METRICS_FILE = os.path.join(BASE_DIR, "data", "processed", "metrics_results.txt")
+
+EXPECTED_TEST_SIZE = 50
+
+
+def format_metric(value):
+    """Форматирует метрику или выводит N/A, если значение отсутствует."""
+    return f"{value:.4f}" if value is not None else "N/A"
+
+
+def run_method(method, text, method_name):
+    """Запускает метод суммаризации и обрабатывает возможные ошибки."""
+    try:
+        result = method(text)
+
+        if not result:
+            return "ОШИБКА: Пустой результат"
+
+        return result
+
+    except Exception as e:
+        print(f"Ошибка метода {method_name}: {e}")
+        return f"ОШИБКА: {e}"
+
 
 def run_pipeline():
-    # 1. Загружаем данные
+    # 1. Загружаем тестовые данные
     data = []
+
     try:
-        with open(INPUT_FILE, mode='r', encoding='utf-8-sig') as f:
+        with open(INPUT_FILE, mode="r", encoding="utf-8-sig") as f:
             reader = csv.DictReader(f)
+
+            required_columns = {"full_history", "reference_summary"}
+
+            if not reader.fieldnames or not required_columns.issubset(reader.fieldnames):
+                print("Ошибка: В test.csv отсутствуют необходимые столбцы.")
+                return
+
             for row in reader:
-                # Проверяем, что в файле есть нужные колонки
-                if 'full_history' in row and 'reference_summary' in row:
+                if row.get("full_history") and row.get("reference_summary"):
                     data.append(row)
+
     except FileNotFoundError:
         print(f"Ошибка: Файл {INPUT_FILE} не найден!")
-        print("Убедись, что файл test.csv лежит в папке data/processed/")
         return
 
     if not data:
-        print("Ошибка: Файл пустой или в нем нет колонок 'full_history' и 'reference_summary'.")
+        print("Ошибка: В тестовом файле нет корректных записей.")
         return
+
+    if len(data) != EXPECTED_TEST_SIZE:
+        print(
+            f"Предупреждение: ожидалось {EXPECTED_TEST_SIZE} записей, "
+            f"загружено {len(data)}."
+        )
 
     print(f"Загружено {len(data)} записей. Начинаем обработку...")
 
@@ -43,55 +81,111 @@ def run_pipeline():
     references = []
 
     # 2. Обрабатываем каждую запись
-    with open(OUTPUT_FILE, mode='w', newline='', encoding='utf-8-sig') as f:
-        fieldnames = ['id', 'full_history', 'reference_summary', 'baseline_summary', 'zero_shot_summary', 'few_shot_summary']
+    with open(OUTPUT_FILE, mode="w", newline="", encoding="utf-8-sig") as f:
+        fieldnames = [
+            "id",
+            "full_history",
+            "reference_summary",
+            "baseline_summary",
+            "zero_shot_summary",
+            "few_shot_summary"
+        ]
+
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
 
-        # Берем первые 5 записей для быстрой проверки, чтобы не ждать 15 минут
-        # Когда убедишься, что работает, можешь убрать [:5] и обработать всё
-        for i, row in enumerate(data): 
-            print(f"Обработка {i+1}/{len(data[:5])} (ID: {row.get('id', i)})...")
-            
-            text = row['full_history']
-            ref_sum = row['reference_summary']
-            
-            # Запускаем три метода
-            baseline_res = get_extractive_summary(text)
-            zero_shot_res = get_zero_shot_summary(text)
-            few_shot_res = get_few_shot_summary(text)
-            
-            # Сохраняем в списки для метрик
+        for i, row in enumerate(data):
+            record_id = row.get("id", i)
+
+            print(
+                f"Обработка {i + 1}/{len(data)} "
+                f"(ID: {record_id})..."
+            )
+
+            text = row["full_history"]
+            ref_sum = row["reference_summary"]
+
+            # Запускаем каждый метод независимо
+            baseline_res = run_method(
+                get_extractive_summary, text, "Baseline"
+            )
+
+            zero_shot_res = run_method(
+                get_zero_shot_summary, text, "Zero-shot"
+            )
+
+            few_shot_res = run_method(
+                get_few_shot_summary, text, "Few-shot"
+            )
+
+            # Сохраняем результаты для расчёта метрик
             references.append(ref_sum)
             baselines.append(baseline_res)
             zero_shots.append(zero_shot_res)
             few_shots.append(few_shot_res)
-            
-            # Записываем в файл
+
+            # Записываем результаты в CSV
             writer.writerow({
-                'id': row.get('id', i),
-                'full_history': text,
-                'reference_summary': ref_sum,
-                'baseline_summary': baseline_res,
-                'zero_shot_summary': zero_shot_res,
-                'few_shot_summary': few_shot_res
+                "id": record_id,
+                "full_history": text,
+                "reference_summary": ref_sum,
+                "baseline_summary": baseline_res,
+                "zero_shot_summary": zero_shot_res,
+                "few_shot_summary": few_shot_res
             })
+
             f.flush()
 
-    # 3. Считаем метрики
-    print("\nРасчет метрик ROUGE...")
-    b_r1, b_r2, b_rl = calculate_rouge(baselines, references)
-    z_r1, z_r2, z_rl = calculate_rouge(zero_shots, references)
-    f_r1, f_r2, f_rl = calculate_rouge(few_shots, references)
+    # 3. Рассчитываем метрики качества
+    print("\nРасчёт метрик (ROUGE + BERTScore)...")
 
-    print("=" * 60)
-    print(f"{'Метод':<20} | {'ROUGE-1':<10} | {'ROUGE-2':<10} | {'ROUGE-L':<10}")
-    print("-" * 60)
-    print(f"{'Baseline':<20} | {b_r1:.4f}     | {b_r2:.4f}     | {b_rl:.4f}")
-    print(f"{'Zero-shot':<20} | {z_r1:.4f}     | {z_r2:.4f}     | {z_rl:.4f}")
-    print(f"{'Few-shot':<20} | {f_r1:.4f}     | {f_r2:.4f}     | {f_rl:.4f}")
-    print("=" * 60)
-    print(f"Результаты сохранены в {OUTPUT_FILE}")
+    metrics_baseline = calculate_metrics(baselines, references)
+    metrics_zero = calculate_metrics(zero_shots, references)
+    metrics_few = calculate_metrics(few_shots, references)
+
+    # 4. Формируем таблицу результатов
+    methods = [
+        ("Baseline", metrics_baseline),
+        ("Zero-shot", metrics_zero),
+        ("Few-shot", metrics_few)
+    ]
+
+    header = (
+        f"{'Метод':<15} | {'ROUGE-1':<8} | {'ROUGE-2':<8} | "
+        f"{'ROUGE-L':<8} | {'BERTScore':<8}"
+    )
+
+    separator = "-" * len(header)
+
+    lines = [
+        "Сравнение метрик качества суммаризации",
+        "=" * len(header),
+        header,
+        separator
+    ]
+
+    for method_name, metrics in methods:
+        line = (
+            f"{method_name:<15} | "
+            f"{format_metric(metrics['rouge1']):<8} | "
+            f"{format_metric(metrics['rouge2']):<8} | "
+            f"{format_metric(metrics['rougeL']):<8} | "
+            f"{format_metric(metrics['bertscore']):<8}"
+        )
+
+        lines.append(line)
+
+    lines.append("=" * len(header))
+
+    # 5. Сохраняем отчёт в файл
+    with open(METRICS_FILE, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+    # Выводим результаты в консоль
+    print("\n".join(lines))
+    print(f"\nРезультаты сохранены в {METRICS_FILE}")
+    print(f"Предсказания сохранены в {OUTPUT_FILE}")
+
 
 if __name__ == "__main__":
     run_pipeline()
