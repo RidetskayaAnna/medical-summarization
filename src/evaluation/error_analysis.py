@@ -2,12 +2,17 @@ import csv
 import os
 import re
 
+# Определение путей
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 INPUT_FILE = os.path.join(BASE_DIR, "data", "processed", "results_test.csv")
 OUTPUT_FILE = os.path.join(BASE_DIR, "data", "processed", "errors_analysis.csv")
 
-def calculate_rouge_manual(pred, ref):
-    """Ручной подсчет совпадения слов."""
+def clean_text(text):
+    if not text: return ""
+    return " ".join(text.split())
+
+def calculate_rouge_l_manual(pred, ref):
+    """Ручной подсчет ROUGE-L (совпадение слов)."""
     if not pred or not ref: return 0.0
     pred_words = re.findall(r'\w+', pred.lower())
     ref_words = re.findall(r'\w+', ref.lower())
@@ -21,9 +26,13 @@ def find_worst_errors():
         reader = csv.DictReader(f)
         for row in reader:
             if row.get('reference_summary') and row.get('few_shot_summary'):
-                score = calculate_rouge_manual(row['few_shot_summary'], row['reference_summary'])
+                score = calculate_rouge_l_manual(row['few_shot_summary'], row['reference_summary'])
                 row['rouge_score'] = score
                 data.append(row)
+
+    if not data:
+        print("Ошибка: Нет данных для анализа.")
+        return
 
     data.sort(key=lambda x: x['rouge_score'])
     worst_10 = data[:10]
@@ -41,9 +50,9 @@ def find_worst_errors():
                 'full_history': row['full_history']
             })
 
-    print(f"Анализ завершен. Найдено 10 худших предсказаний.")
+    print(f"Анализ завершен. Найдено 10 худших предсказаний (по Few-shot).")
     for row in worst_10:
-        print(f"ID: {row['id']} | ROUGE: {row['rouge_score']:.4f}")
+        print(f"ID: {row['id']} | ROUGE-L: {row['rouge_score']:.4f}")
 
 if __name__ == "__main__":
     find_worst_errors()

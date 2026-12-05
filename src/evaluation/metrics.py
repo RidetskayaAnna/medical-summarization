@@ -1,15 +1,7 @@
-import os
-import csv
-import nltk
+import re
 from rouge_score import rouge_scorer
 from bert_score import score as bert_score
 import torch
-
-# Скачиваем токенизаторы для NLTK (нужно для корректного разбиения на слова)
-try:
-    nltk.data.find('tokenizers/punkt')
-except LookupError:
-    nltk.download('punkt', quiet=True)
 
 def clean_text(text):
     """Очищает текст от лишних пробелов."""
@@ -22,8 +14,8 @@ def calculate_metrics(predictions, references):
     Возвращает словарь со средними значениями.
     """
     # 1. ROUGE
-    # use_stemmer=True позволяет считать слова с одинаковым корнем (например, "лечение" и "лечить")
-    scorer = rouge_scorer.RougeScorer(['rouge1', 'rouge2', 'rougeL'], use_stemmer=True)
+    # use_stemmer=False, так как стеммер рассчитан на английский язык
+    scorer = rouge_scorer.RougeScorer(['rouge1', 'rouge2', 'rougeL'], use_stemmer=False)
     
     r1_scores, r2_scores, rl_scores = [], [], []
     valid_preds, valid_refs = [], []
@@ -33,7 +25,7 @@ def calculate_metrics(predictions, references):
         ref_clean = clean_text(ref)
         
         # Пропускаем ошибки API или пустые строки
-        if not pred_clean or pred_clean == "ОШИБКА" or not ref_clean:
+        if not pred_clean or pred_clean.startswith("ОШИБКА") or not ref_clean:
             continue
             
         scores = scorer.score(ref_clean, pred_clean)
@@ -45,27 +37,27 @@ def calculate_metrics(predictions, references):
         valid_refs.append(ref_clean)
 
     if not r1_scores:
-        return {"rouge1": 0.0, "rouge2": 0.0, "rougeL": 0.0, "bertscore": 0.0}
+        return {"rouge1": None, "rouge2": None, "rougeL": None, "bertscore": None}
 
     avg_r1 = sum(r1_scores) / len(r1_scores)
     avg_r2 = sum(r2_scores) / len(r2_scores)
     avg_rl = sum(rl_scores) / len(rl_scores)
 
-        # 2. BERTScore (семантическое сходство)
+    # 2. BERTScore (семантическое сходство)
     print("Подсчет BERTScore (это может занять минуту)...")
     try:
         P, R, F1 = bert_score(
             valid_preds, valid_refs, 
             lang="ru", 
             model_type="cointegrated/rubert-tiny2", 
-            num_layers=2,  # <-- ВОТ ЭТА СТРОКА (Шаг 3)
+            num_layers=2,
             verbose=False,
             device="cuda" if torch.cuda.is_available() else "cpu"
         )
         avg_bert = F1.mean().item()
     except Exception as e:
         print(f"Ошибка при подсчете BERTScore: {e}")
-        avg_bert = 0.0
+        avg_bert = None # Возвращаем None при ошибке
 
     return {
         "rouge1": avg_r1,
