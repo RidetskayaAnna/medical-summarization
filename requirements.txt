@@ -52,3 +52,8 @@ urllib3==2.8.0
 uvicorn==0.54.0
 watchdog==7.1.1
 websockets==17.4
+
+# --- ML Metrics dependencies ---
+rouge-score==0.1.2
+bert-score==0.3.13
+nltk==3.8.1

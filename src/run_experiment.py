@@ -8,7 +8,7 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 from models.extractive_baseline import get_extractive_summary
 from models.zero_shot import get_zero_shot_summary
 from models.few_shot import get_few_shot_summary
-from evaluation.metrics import calculate_rouge
+from evaluation.metrics import calculate_metrics
 
 # Определяем пути
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -51,7 +51,7 @@ def run_pipeline():
         # Берем первые 5 записей для быстрой проверки, чтобы не ждать 15 минут
         # Когда убедишься, что работает, можешь убрать [:5] и обработать всё
         for i, row in enumerate(data): 
-            print(f"Обработка {i+1}/{len(data[:5])} (ID: {row.get('id', i)})...")
+            print(f"Обработка {i+1}/{len(data)} (ID: {row.get('id', i)})...")
             
             text = row['full_history']
             ref_sum = row['reference_summary']
@@ -78,20 +78,32 @@ def run_pipeline():
             })
             f.flush()
 
-    # 3. Считаем метрики
-    print("\nРасчет метрик ROUGE...")
-    b_r1, b_r2, b_rl = calculate_rouge(baselines, references)
-    z_r1, z_r2, z_rl = calculate_rouge(zero_shots, references)
-    f_r1, f_r2, f_rl = calculate_rouge(few_shots, references)
+        # 3. Считаем метрики
+    print("\nРасчет метрик (ROUGE + BERTScore)...")
+    metrics_baseline = calculate_metrics(baselines, references)
+    metrics_zero = calculate_metrics(zero_shots, references)
+    metrics_few = calculate_metrics(few_shots, references)
 
+    # Сохраняем в файл
+    metrics_file = os.path.join(BASE_DIR, "data", "processed", "metrics_results.txt")
+    with open(metrics_file, "w", encoding="utf-8") as f:
+        f.write("Сравнение метрик качества суммаризации\n")
+        f.write("=" * 60 + "\n")
+        f.write(f"{'Метод':<15} | {'ROUGE-1':<8} | {'ROUGE-2':<8} | {'ROUGE-L':<8} | {'BERTScore':<8}\n")
+        f.write("-" * 60 + "\n")
+        f.write(f"{'Baseline':<15} | {metrics_baseline['rouge1']:.4f}   | {metrics_baseline['rouge2']:.4f}   | {metrics_baseline['rougeL']:.4f}   | {metrics_baseline['bertscore']:.4f}\n")
+        f.write(f"{'Zero-shot':<15} | {metrics_zero['rouge1']:.4f}   | {metrics_zero['rouge2']:.4f}   | {metrics_zero['rougeL']:.4f}   | {metrics_zero['bertscore']:.4f}\n")
+        f.write(f"{'Few-shot':<15} | {metrics_few['rouge1']:.4f}   | {metrics_few['rouge2']:.4f}   | {metrics_few['rougeL']:.4f}   | {metrics_few['bertscore']:.4f}\n")
+
+    # Выводим в консоль
     print("=" * 60)
-    print(f"{'Метод':<20} | {'ROUGE-1':<10} | {'ROUGE-2':<10} | {'ROUGE-L':<10}")
+    print(f"{'Метод':<15} | {'ROUGE-1':<8} | {'ROUGE-2':<8} | {'ROUGE-L':<8} | {'BERTScore':<8}")
     print("-" * 60)
-    print(f"{'Baseline':<20} | {b_r1:.4f}     | {b_r2:.4f}     | {b_rl:.4f}")
-    print(f"{'Zero-shot':<20} | {z_r1:.4f}     | {z_r2:.4f}     | {z_rl:.4f}")
-    print(f"{'Few-shot':<20} | {f_r1:.4f}     | {f_r2:.4f}     | {f_rl:.4f}")
+    print(f"{'Baseline':<15} | {metrics_baseline['rouge1']:.4f}   | {metrics_baseline['rouge2']:.4f}   | {metrics_baseline['rougeL']:.4f}   | {metrics_baseline['bertscore']:.4f}")
+    print(f"{'Zero-shot':<15} | {metrics_zero['rouge1']:.4f}   | {metrics_zero['rouge2']:.4f}   | {metrics_zero['rougeL']:.4f}   | {metrics_zero['bertscore']:.4f}")
+    print(f"{'Few-shot':<15} | {metrics_few['rouge1']:.4f}   | {metrics_few['rouge2']:.4f}   | {metrics_few['rougeL']:.4f}   | {metrics_few['bertscore']:.4f}")
     print("=" * 60)
-    print(f"Результаты сохранены в {OUTPUT_FILE}")
+    print(f"Результаты сохранены в {metrics_file}")
 
 if __name__ == "__main__":
     run_pipeline()
