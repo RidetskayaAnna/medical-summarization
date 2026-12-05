@@ -5,17 +5,36 @@ import html
 import streamlit.components.v1 as components
 import altair as alt
 import textwrap
+import json
 from pathlib import Path
 
 API_URL = "http://127.0.0.1:8000/summarize"
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-EXAMPLE_HISTORY = """Пациент, 65 лет. Жалобы на кашель, повышение температуры до 38°C и общую слабость в течение трёх дней. При осмотре выявлены хрипы в лёгких. Диагноз: внебольничная пневмония. Назначено лечение антибиотиками."""
-
-
 def insert_example():
-    st.session_state.history_text = EXAMPLE_HISTORY
+    examples_path = PROJECT_ROOT / "data" / "raw" / "medical-summarization.csv"
 
+    try:
+        df = pd.read_csv(examples_path, encoding="utf-8-sig")
+
+        histories = (
+            df["full_history"]
+            .dropna()
+            .astype(str)
+            .str.strip()
+        )
+
+        histories = histories[histories != ""]
+
+        if histories.empty:
+            st.session_state.example_error = "В датасете нет доступных историй болезни."
+            return
+
+        st.session_state.history_text = histories.sample(1).iloc[0]
+        st.session_state.pop("example_error", None)
+
+    except Exception as error:
+        st.session_state.example_error = f"Не удалось загрузить пример: {error}"
 
 def clear_history():
     st.session_state.history_text = ""
@@ -29,6 +48,30 @@ def load_file():
         except UnicodeDecodeError:
             st.session_state.file_error = "Не удалось прочитать файл. Используйте UTF-8."
 
+def display_text_card(content):
+    safe_content = html.escape(str(content))
+
+    st.markdown(
+        f"""
+        <div style="
+            background: #FFFFFF;
+            border: 1px solid #D5E4ED;
+            border-radius: 12px;
+            padding: 16px;
+            min-height: 220px;
+        ">
+            <div style="
+                color: #31536B;
+                font-size: 14px;
+                line-height: 1.6;
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+                text-indent: 0;
+            ">{safe_content}</div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
 
 st.set_page_config(
     page_title="Medical Summarization",
@@ -272,6 +315,7 @@ pages = [
     "Суммаризация",
     "Аналитика",
     "Датасет",
+    "Анализ ошибок",
     "О проекте"
 ]
 
@@ -289,6 +333,7 @@ page_icons = {
     "Суммаризация": ":material/article:",
     "Аналитика": ":material/monitoring:",
     "Датасет": ":material/database:",
+    "Анализ ошибок": ":material/troubleshoot:",
     "О проекте": ":material/info:"
 }
 
@@ -357,7 +402,8 @@ if page == "Суммаризация":
             use_container_width=True,
             type="secondary"
         )
-
+    if st.session_state.get("example_error"):
+       st.error(st.session_state.example_error)
     st.markdown("**Текст истории болезни**")
 
     history = st.text_area(
@@ -482,7 +528,12 @@ elif page == "Аналитика":
 
     results_path = PROJECT_ROOT / "data" / "processed" / "results_test.csv"
 
-    header_col, button_col = st.columns([5, 1])
+    st.markdown(
+        "<div style='height: 20px;'></div>",
+        unsafe_allow_html=True
+    )
+
+    header_col, button_col = st.columns([4, 1.5])
 
     with header_col:
         st.markdown("""
@@ -498,12 +549,9 @@ elif page == "Аналитика":
         """, unsafe_allow_html=True)
 
     with button_col:
-        if st.button(
-            "Обновить",
-            icon=":material/refresh:",
-            use_container_width=True
-        ):
-            st.rerun()
+        with st.container(horizontal=True, horizontal_alignment="right"):
+            if st.button("Обновить", icon=":material/refresh:"):
+                st.rerun()
 
     if not results_path.exists():
         st.warning("Файл с результатами экспериментов пока не найден.")
@@ -587,10 +635,62 @@ elif page == "Аналитика":
                     "Оценка качества суммаризации относительно эталонных резюме."
                 )
 
-                st.html("""
+                metrics_path = PROJECT_ROOT / "data" / "processed" / "metrics_results.txt"
+                metrics_data = {}
+
+                if metrics_path.exists():
+                    metrics_text = metrics_path.read_text(encoding="utf-8-sig")
+
+                    for line in metrics_text.splitlines():
+                        parts = [part.strip() for part in line.split("|")]
+
+                        if len(parts) == 5 and parts[0] in [
+                            "Baseline", "Zero-shot", "Few-shot"
+                        ]:
+                            metrics_data[parts[0]] = {
+                                "rouge1": parts[1],
+                                "rouge2": parts[2],
+                                "rougeL": parts[3],
+                                "bertscore": parts[4],
+                            }
+
+                methods_order = ["Baseline", "Zero-shot", "Few-shot"]
+
+                rouge_rows = ""
+                bertscore_rows = ""
+
+                for method in methods_order:
+                    values = metrics_data.get(method, {})
+
+                    rouge_rows += f"""
+                        <tr>
+                            <td>{html.escape(method)}</td>
+                            <td>{html.escape(values.get("rouge1", "—"))}</td>
+                            <td>{html.escape(values.get("rouge2", "—"))}</td>
+                            <td>{html.escape(values.get("rougeL", "—"))}</td>
+                        </tr>
+                    """
+
+                    bertscore_rows += f"""
+                        <div style="
+                            display: flex;
+                            justify-content: space-between;
+                            padding: 9px 0;
+                            border-bottom: 1px solid #E6EEF3;
+                            color: #6F8DA3;
+                            font-size: 14px;
+                        ">
+                            <span>{html.escape(method)}</span>
+                            <strong style="color: #31536B;">
+                                {html.escape(values.get("bertscore", "—"))}
+                            </strong>
+                        </div>
+                    """
+
+                st.html(f"""
                 <div style="
                     display: grid;
-                    grid-template-columns: repeat(3, minmax(0, 1fr));
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
                     gap: 20px;
                     align-items: stretch;
                     margin-bottom: 8px;
@@ -600,18 +700,48 @@ elif page == "Аналитика":
                         border: 1px solid #D5E4ED;
                         border-radius: 12px;
                         padding: 20px;
-                        min-height: 175px;
                         box-sizing: border-box;
                     ">
-                        <div style="color: #31536B; font-size: 17px; font-weight: 650; margin-bottom: 14px;">
-                            ROUGE-L
+                        <div style="
+                            color: #31536B;
+                            font-size: 17px;
+                            font-weight: 650;
+                            margin-bottom: 10px;
+                        ">
+                            ROUGE
                         </div>
-                        <div style="color: #6F8DA3; font-size: 14px; line-height: 1.6; min-height: 65px;">
-                            Оценивает сходство последовательностей слов между результатом и эталоном.
+
+                        <div style="
+                            color: #6F8DA3;
+                            font-size: 14px;
+                            line-height: 1.6;
+                            margin-bottom: 16px;
+                        ">
+                            Оценивает совпадение слов и последовательностей слов
+                            между результатом и эталонным резюме.
                         </div>
-                        <div style="border-top: 1px solid #E6EEF3; padding-top: 12px; color: #7D9AAF; font-size: 13px;">
-                            Ожидает расчёта
-                        </div>
+
+                        <table style="
+                            width: 100%;
+                            border-collapse: collapse;
+                            font-size: 13px;
+                            text-align: center;
+                        ">
+                            <thead>
+                                <tr style="
+                                    color: #6F8DA3;
+                                    border-bottom: 1px solid #D5E4ED;
+                                ">
+                                    <th style="padding: 9px 4px; text-align: center;">Метод</th>
+                                    <th style="padding: 9px 4px;">R-1</th>
+                                    <th style="padding: 9px 4px;">R-2</th>
+                                    <th style="padding: 9px 4px;">R-L</th>
+                                </tr>
+                            </thead>
+                            <tbody style="color: #31536B;">
+                                {rouge_rows}
+                            </tbody>
+                        </table>
                     </div>
 
                     <div style="
@@ -619,37 +749,28 @@ elif page == "Аналитика":
                         border: 1px solid #D5E4ED;
                         border-radius: 12px;
                         padding: 20px;
-                        min-height: 175px;
                         box-sizing: border-box;
                     ">
-                        <div style="color: #31536B; font-size: 17px; font-weight: 650; margin-bottom: 14px;">
+                        <div style="
+                            color: #31536B;
+                            font-size: 17px;
+                            font-weight: 650;
+                            margin-bottom: 10px;
+                        ">
                             BERTScore
                         </div>
-                        <div style="color: #6F8DA3; font-size: 14px; line-height: 1.6; min-height: 65px;">
-                            Оценивает семантическое сходство между результатом и эталоном.
-                        </div>
-                        <div style="border-top: 1px solid #E6EEF3; padding-top: 12px; color: #7D9AAF; font-size: 13px;">
-                            Ожидает расчёта
-                        </div>
-                    </div>
 
-                    <div style="
-                        background: #FFFFFF;
-                        border: 1px solid #D5E4ED;
-                        border-radius: 12px;
-                        padding: 20px;
-                        min-height: 175px;
-                        box-sizing: border-box;
-                    ">
-                        <div style="color: #31536B; font-size: 17px; font-weight: 650; margin-bottom: 14px;">
-                            Critical Fact Recall
+                        <div style="
+                            color: #6F8DA3;
+                            font-size: 14px;
+                            line-height: 1.6;
+                            margin-bottom: 16px;
+                        ">
+                            Оценивает семантическое сходство между результатом
+                            суммаризации и эталонным резюме.
                         </div>
-                        <div style="color: #6F8DA3; font-size: 14px; line-height: 1.6; min-height: 65px;">
-                            Показывает, насколько полно сохранены важные медицинские факты.
-                        </div>
-                        <div style="border-top: 1px solid #E6EEF3; padding-top: 12px; color: #7D9AAF; font-size: 13px;">
-                            Ожидает расчёта
-                        </div>
+
+                        {bertscore_rows}
                     </div>
                 </div>
                 """)
@@ -976,7 +1097,90 @@ elif page == "Датасет":
 
 
 
-# Раздел 4. О проекте
+# Раздел 4. Анализ ошибок
+elif page == "Анализ ошибок":
+
+    st.markdown("""
+    <h2 style="
+        color: #31536B;
+        font-size: 26px;
+        font-weight: 700;
+        margin: 10px 0 0 0;
+        padding: 0;
+    ">
+        Анализ ошибок
+    </h2>
+    """, unsafe_allow_html=True)
+
+    st.markdown(
+        "Разбор десяти примеров с наименьшим совпадением слов "
+        "между результатом Few-shot и эталонным резюме."
+    )
+
+    errors_path = PROJECT_ROOT / "data" / "processed" / "errors_analysis.csv"
+    explanations_path = PROJECT_ROOT / "data" / "processed" / "error_explanations.json"
+
+    try:
+        errors_df = pd.read_csv(errors_path, encoding="utf-8-sig")
+
+        if explanations_path.exists():
+            with open(explanations_path, "r", encoding="utf-8-sig") as file:
+                explanations = json.load(file)
+        else:
+            explanations = {}
+
+        if errors_df.empty:
+            st.info("Данные для анализа ошибок отсутствуют.")
+
+        else:
+            selected_id = st.selectbox(
+                "Выберите пример для анализа",
+                errors_df["id"].astype(str).tolist(),
+                format_func=lambda value: f"Пример №{value}"
+            )
+
+            row = errors_df[
+                errors_df["id"].astype(str) == selected_id
+            ].iloc[0]
+
+            score = pd.to_numeric(
+                row["rouge_score"],
+                errors="coerce"
+            )
+
+            if pd.notna(score):
+                st.metric(
+                    "ROUGE-L",
+                    f"{score:.4f}"
+                )
+
+            explanation = explanations.get(selected_id)
+
+            if explanation:
+                st.markdown("### Причина низкого совпадения")
+                st.info(explanation)
+
+            st.markdown("### Исходная история болезни")
+            display_text_card(row["full_history"])
+
+            col1, col2 = st.columns(2)
+
+            with col1:
+                st.markdown("### Эталонное резюме")
+                display_text_card(row["reference_summary"])
+
+            with col2:
+                st.markdown("### Результат Few-shot")
+                display_text_card(row["few_shot_summary"])
+
+    except FileNotFoundError:
+        st.error("Файл errors_analysis.csv не найден.")
+
+    except Exception as error:
+        st.error(f"Ошибка при загрузке анализа ошибок: {error}")
+
+
+# Раздел 5. О проекте
 elif page == "О проекте":
 
     st.markdown("""
